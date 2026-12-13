@@ -37,7 +37,7 @@ function hover(e) {
     const c = b.contractId ? contractById(b.contractId) : null;
     str =
       `${label(b.type)} · ${tx}/${ty}` +
-      (c ? '\n' + c.name : reserved(b) ? '\nLastpfad' : B[b.type].cat === 'it' ? '\nFrei' : '');
+      (c ? '\n' + c.name + '\nVertrag: ' + c.remaining + ' Mo · ' + fm(c.perMonth) + '/Mo' : reserved(b) ? '\nLastpfad' : B[b.type].cat === 'it' ? '\nFrei' : '');
     if (!healthy(b)) str += '\nStörung';
     if (B[b.type].cat === 'it')
       str +=
@@ -194,6 +194,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (form) return;
+  if (studio.iso && k==='alt' && !e.ctrlKey) setXray(true);
   if (e.ctrlKey || e.metaKey) {
     if (k === 's') {
       e.preventDefault();
@@ -215,6 +216,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.repeat) return;
+  if (studio.iso && (k==='q'||k==='e')) return rotateCamera(k==='q'?-1:1);
   if (k === 'escape') {
     resetGesture();
     g.overlay = null;
@@ -242,7 +244,8 @@ document.addEventListener('keydown', (e) => {
   } else for (const i in layers) if (layers[i][3].toLowerCase() === k) toggleOverlay(i);
 });
 document.addEventListener('keyup', (e) => setPanKeyState(e.key, false));
-window.addEventListener('blur', resetGesture);
+window.addEventListener('keyup', e=>{ if(e.key==='Alt') setXray(false); });
+window.addEventListener('blur', ()=>{ setXray(false); resetGesture(); });
 window.addEventListener('resize', () => {
   if (studio.ready) resetView();
 });

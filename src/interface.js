@@ -1,5 +1,7 @@
 'use strict';
 const paths = {
+  turnLeft: 'M3 11a9 9 0 1 1 3 8M3 4v7h7',
+  turnRight: 'M21 11a9 9 0 1 0-3 8M21 4v7h-7',
   cash: 'M20 6H5a2 2 0 0 1 0-4h13v4M3 4v15q0 2 2 2h15V6M21 11h-6v5h6z',
   bolt: 'M14 2 4 14h7l-1 8 10-13h-7z',
   power: 'M14 2 4 14h7l-1 8 10-13h-7z',
@@ -150,6 +152,9 @@ function buildUI() {
       .join('')}</div>`;
   for (const [k, [i, n, c]] of Object.entries(layers)) $('layer-' + k).style.setProperty('--tone', c);
   $('zoom').innerHTML =
+    ib('brief', 'Kunden anzeigen', "scene.customers=!scene.customers;this.classList.toggle('on',scene.customers)", 'iso-customers') +
+    ib('turnLeft', 'Links drehen · Q', 'rotateCamera(-1)') +
+    ib('turnRight', 'Rechts drehen · E', 'rotateCamera(1)') +
     ib('minus', 'Verkleinern', 'magnify(.82)') +
     `<button id="zoom-pct" title="Kamera zurücksetzen" onclick="resetView()"></button>` +
     ib('plus', 'Vergrößern', 'magnify(1/.82)') +

@@ -43,6 +43,22 @@ function centerIso(x, y) {
   scene.tx = scene.w / 2 - (scene.w >= 1020 ? 18 : 0) - vx(x, y) * scene.zoom;
   scene.ty = scene.h / 2 - 9 - vy(x, y) * scene.zoom;
 }
+function rotateCamera(step) {
+  if (!studio.iso || studio.menuFrozen) return;
+  const a = (scene.w/2 - (scene.w>=1020 ? 18 : 0) - scene.tx)/scene.zoom;
+  const b = (scene.h/2 - 9 - scene.ty)/scene.zoom;
+  const center = groundPoint(b/32+a/64,b/32-a/64);
+  resetGesture();
+  angle = (angle+step+4)%4;
+  centerIso(...center);
+  scene.dirty = true;
+  studio.redraw = true;
+}
+function setXray(on) {
+  if (!!scene.xray === on) return;
+  scene.xray = on;
+  scene.dirty = true;
+}
 function resetView() {
   measure();
   scene.zoom = scene.fit;
@@ -67,8 +83,8 @@ function moveCamera(dx, dy) {
   const z = scene.zoom;
   scene.tx = clamp(
     scene.tx + dx,
-    scene.w * 0.36 - g.unlockedW * 32 * z,
-    scene.w * 0.64 + g.unlockedH * 32 * z,
+    scene.w * 0.36 - viewW() * 32 * z,
+    scene.w * 0.64 + viewH() * 32 * z,
   );
   scene.ty = clamp(scene.ty + dy, scene.h * 0.32 - (g.unlockedW + g.unlockedH) * 16 * z, scene.h * 0.68);
 }
@@ -93,12 +109,15 @@ function getWorldTile(e, hit = false) {
       const m = scene.ordered[i],
         d = B[m.type];
       const top = m.type === 'sprinkler' ? 0.85 : m.type === 'rack' ? 1.65 : d.cat === 'cooling' ? 1.08 : 1.4;
-      const lo = Math.max(0, m.x - u, m.y - v),
-        hi = Math.min(top, m.x + d.w - u, m.y + d.h - v);
+      const [cx,cy] = cameraPoint(m.x+d.w/2,m.y+d.h/2);
+      const halfW = (angle%2 ? d.h : d.w)/2, halfH = (angle%2 ? d.w : d.h)/2;
+      const lo = Math.max(0, cx-halfW-u, cy-halfH-v),
+        hi = Math.min(top, cx+halfW-u, cy+halfH-v);
       if (lo <= hi) return { tx: m.x, ty: m.y };
     }
   }
-  return { tx: Math.floor(u), ty: Math.floor(v) };
+  const [x,y] = groundPoint(u,v);
+  return { tx: Math.floor(x), ty: Math.floor(y) };
 }
 function identifyScene() {
   if (!scene.check) return;
@@ -141,7 +160,7 @@ function rebuildScene() {
     4608 / width,
     Math.sqrt(10500000 / (width * height)),
   ));
-  scene.l = g.unlockedH * 32 + 930;
+  scene.l = viewH() * 32 + 930;
   scene.top = 600;
   bc.width = (width * ratio) | 0;
   bc.height = (height * ratio) | 0;
@@ -155,11 +174,20 @@ function drawCrew(t, fire = false) {
     y = (t._ry ?? t.y) + 0.5;
   if (!Number.isFinite(x + y)) return;
   const [a, b] = at(x, y);
-  if (g.bCell[(x | 0) + ',' + (y | 0)] && t.state !== 'repair' && !fire) return;
   const step = t.state === 'walk' || fire ? Math.sin(scene.t * 0.015) * 2 : 0;
   const cap = fire ? '#f75c37' : t.type === 'admin' ? '#eef9ff' : '#ffb432';
   pen.save();
   pen.translate(a, b);
+  const size = Math.max(1.15,.62/scene.zoom);
+  pen.scale(size,size);
+  pen.strokeStyle = '#f4ffff';
+  pen.lineWidth = 2;
+  pen.strokeRect(-6,-19,12,11);
+  ellipse(0,-24,8.5,7,'#f4ffff');
+  if (t.state === 'repair' || t.state === 'work') {
+    ellipse(10,-30,8,8,'#13253c','#fff');
+    cableTool();
+  }
   ellipse(1, 0, 9, 4, '#10274870');
   pen.fillStyle = '#192e43';
   pen.fillRect(-5, -10 + step, 4, 10);
@@ -192,6 +220,16 @@ function drawCrew(t, fire = false) {
     textAt(t.state, a, b - 35, 11, '#172234');
   }
 }
+function cableTool() {
+  pen.strokeStyle='#ffcf70';
+  pen.beginPath();
+  pen.moveTo(6,-26);
+  pen.lineTo(12,-32);
+  pen.stroke();
+  pen.beginPath();
+  pen.arc(12,-32,2.5,0,Math.PI*1.5);
+  pen.stroke();
+}
 function drawActors(t) {
   const raided = new Set(g.cyberRaids.map((r) => r.mmrId));
   for (const b of scene.ordered) {
@@ -206,7 +244,7 @@ function drawActors(t) {
       k * scene.zoom + scene.ty > scene.h + 120
     )
       continue;
-    if (b.type === 'rack' && healthy(b) && scene.zoom > 0.4) {
+    if (!angle && b.type === 'rack' && healthy(b) && scene.zoom > 0.4) {
       const on = (t / 160 + b.id * 4.77) | 0;
       for (let j = 0; j < 3; j++) {
         const i = (on * (b.id + 5) + j * 5) % 9;
@@ -250,8 +288,6 @@ function drawActors(t) {
     if (b.contractId && g.focusContractId === b.contractId && performance.now() < g.focusContractUntil)
       plate(b.x, b.y, 1.69, d.w, d.h, '#4ef3d377', '#63ffe1', 3);
   }
-  for (const tc of g.tech) drawCrew(tc);
-  for (const u of g.fireCrew) drawCrew(u, true);
   if (g.campus.site === 'frost' && !prefs.reduced) {
     pen.save();
     pen.globalAlpha = 0.6;
@@ -473,10 +509,58 @@ function drawIso(dt) {
       if (g.cWire[Math.floor(x) + ',' + y]) ellipse(...at(x, y + 0.61, 0.05), 1.9, 1.3, '#c1ffff');
     }
   }
-  drawActors(scene.t);
+  if (!scene.xray) drawActors(scene.t);
   mapOverlays();
   drawRoutes(scene.t);
+  if (!scene.xray && !g.tool && !g.overlay) drawCustomers();
+  for (const tc of g.tech) drawCrew(tc);
+  for (const u of g.fireCrew) drawCrew(u, true);
   sparks(dt);
+}
+function drawCustomers() {
+  const focus = performance.now()<g.focusContractUntil ? g.focusContractId : null;
+  const names = new Map(), boxes = [];
+  if (focus) {
+    pen.fillStyle='#06152577';
+    pen.fillRect(-scene.tx/scene.zoom,-scene.ty/scene.zoom,scene.w/scene.zoom,scene.h/scene.zoom);
+  }
+  for (const b of scene.ordered) {
+    const id=b.contractId;
+    if (!id || (focus && id!==focus) || !healthy(b)) continue;
+    const {w,h}=B[b.type], suite=b.type==='cage';
+    const [x,y]=at(b.x+w/2,b.y+h/2,1.67);
+    if (x*scene.zoom+scene.tx<0 || x*scene.zoom+scene.tx>scene.w ||
+        y*scene.zoom+scene.ty<0 || y*scene.zoom+scene.ty>scene.h) continue;
+    const color='hsl('+Math.round(id*137.508%360)+' 85% 68%)';
+    if (scene.customers || focus) plate(b.x,b.y,1.67,w,h,color.replace(')', ' / 55%)'),color,2);
+    else plate(b.x+.12,b.y+.12,1.67,w-.24,.16,color);
+    if (!(scene.customers || focus || (suite && scene.zoom>.65))) continue;
+    if (!names.has(id)) names.set(id,[]);
+    names.get(id).push({x,y,color});
+  }
+  pen.save();
+  pen.scale(1/scene.zoom,1/scene.zoom);
+  pen.font='bold 11px Manrope, sans-serif';
+  pen.textAlign='center';
+  pen.textBaseline='middle';
+  for (const [id,points] of names) {
+    const name=contractById(id)?.name;
+    if (!name) continue;
+    const half=Math.min(88,pen.measureText(name).width/2+8);
+    for (const p of points) {
+      const x=p.x*scene.zoom,y=p.y*scene.zoom-13;
+      if (boxes.some(r=>Math.abs(r.x-x)<r.half+half+4 && Math.abs(r.y-y)<22)) continue;
+      boxes.push({x,y,half});
+      pen.fillStyle='#0a192eee';
+      pen.fillRect(x-half,y-9,half*2,18);
+      pen.fillStyle=p.color;
+      pen.fillRect(x-half,y+8,half*2,2);
+      pen.fillStyle='#fff';
+      pen.fillText(name,x,y,half*2-10);
+      break;
+    }
+  }
+  pen.restore();
 }
 function drawPlan(dt) {
   ctx.clearRect(0, 0, canvas.width, canvas.height);

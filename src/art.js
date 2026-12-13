@@ -2,8 +2,20 @@
 // Immediate-mode isometric drawing. Unit dimensions are tiles in all three axes.
 // A static landscape and machine layer is cached separately from live indicators.
 let pen;
-const vx = (x, y) => (x - y) * 32,
-  vy = (x, y, z = 0) => (x + y) * 16 - z * 32;
+let angle = 0, localArt = false;
+const viewW = () => angle % 2 ? g.unlockedH : g.unlockedW;
+const viewH = () => angle % 2 ? g.unlockedW : g.unlockedH;
+function cameraPoint(x,y) {
+  if (!angle || localArt) return [x,y];
+  const w = g.unlockedW, h = g.unlockedH;
+  return angle === 1 ? [h-y,x] : angle === 2 ? [w-x,h-y] : [y,w-x];
+}
+function groundPoint(u,v) {
+  return angle === 1 ? [v,g.unlockedH-u] : angle === 2 ? [g.unlockedW-u,g.unlockedH-v] :
+    angle === 3 ? [g.unlockedW-v,u] : [u,v];
+}
+const vx = (x,y) => { const [u,v]=cameraPoint(x,y); return (u-v)*32; },
+  vy = (x,y,z=0) => { const [u,v]=cameraPoint(x,y); return (u+v)*16-z*32; };
 const at = (x, y, z = 0) => [vx(x, y), vy(x, y, z)];
 function polygon(points, color, line, width = 1) {
   pen.beginPath();
@@ -29,8 +41,9 @@ function face(x, y, z, w, h, c, side = false) {
   polygon([at(x, y, z), at(x + u, y + v, z), at(x + u, y + v, z + h), at(x, y, z + h)], c);
 }
 function box(x, y, z, w, h, d, top, left, right, stroke) {
-  face(x, y + h, z, w, d, left);
-  face(x + w, y, z, h, d, right, true);
+  const turn = localArt ? 0 : angle;
+  face(x, y + (turn===1 || turn===2 ? 0 : h), z, w, d, turn%2 ? right : left);
+  face(x + (turn>=2 ? 0 : w), y, z, h, d, turn%2 ? left : right, true);
   plate(x, y, z + d, w, h, top, stroke, 0.85);
 }
 function cable(points, c, line = 2) {
@@ -131,7 +144,10 @@ function badge(x, y, z, s, col, side = false, size = 10) {
 }
 function server(x, y, z, live, color, scale = 1) {
   pen.save();
-  pen.translate(...at(x, y, z));
+  const [a,b]=at(x+scale/2,y+scale/2,z);
+  pen.translate(a,b-16*scale);
+  const priorLocal = localArt;
+  localArt = true;
   pen.scale(scale, scale);
   box(0.04, 0.04, 0, 0.92, 0.92, 0.13, '#32445b', '#192c40', '#152238');
   box(0.055, 0.055, 0.13, 0.89, 0.89, 1.52, '#425873', '#263e55', '#192d47', '#879cb7');
@@ -150,6 +166,7 @@ function server(x, y, z, live, color, scale = 1) {
   plate(0.17, 0.18, 1.656, 0.64, 0.64, '#263b53', '#587189', 0.8);
   for (let i = 0; i < 5; i++) plate(0.24 + i * 0.1, 0.26, 1.662, 0.046, 0.48, '#101e31');
   if (live) glow(-12, -19, 20, color === '#bd93ff' ? '149,100,255' : '24,202,255', 0.24);
+  localArt = priorLocal;
   pen.restore();
 }
 function coolingUnit(x, y, w, h, high) {
@@ -321,7 +338,7 @@ function machine(b, thumb = false) {
       box(x + 0.02, y + 0.02, 0, 5.96, 3.96, 0.12, '#7794ac', '#506886', '#2a4159');
       for (let j = 0; j < 2; j++)
         for (let i = 0; i < 6; i++)
-          server(x + 0.23 + i * 0.91, y + 0.38 + j * 1.72, 0.13, !!b.contractId, '#70d6ff', 0.86);
+          server(x + 0.23 + (angle>=2 && !thumb ? 5-i : i) * 0.91, y + 0.38 + ((angle===1||angle===2) && !thumb ? 1-j : j) * 1.72, 0.13, !!b.contractId, '#70d6ff', 0.86);
       face(x, y + 4, 0, 6, 1.36, '#3994da44');
       face(x + 6, y, 0, 4, 1.36, '#1a4c7f55', true);
       for (let i = 0; i <= 6; i++) box(x + i, y + 3.94, 0, 0.05, 0.06, 1.36, '#cbe4f3', '#496283', '#283d54');
@@ -349,6 +366,7 @@ function miniature(el, type) {
   if (el.dataset.done === type) return;
   el.dataset.done = type;
   const prior = pen;
+  localArt = true;
   pen = el.getContext('2d');
   const d = B[type] || { w: 1, h: 1 };
   const scale = 92 / Math.max(76, (d.w + d.h) * 32 + 6);
@@ -383,6 +401,7 @@ function miniature(el, type) {
     }
   }
   pen = prior;
+  localArt = false;
 }
 
 // The landscape uses its own seeded noise so decoration never affects game odds.
@@ -480,8 +499,9 @@ function van(x, y, paint) {
   glow(...at(x + 2.7, y + 0.45, -0.5), 39, '255,226,167', 0.21, 0.5);
 }
 function scenery() {
-  const W = g.unlockedW,
-    H = g.unlockedH,
+  localArt = true;
+  const W = viewW(),
+    H = viewH(),
     rand = seeded(709 + W);
   const snow = g.campus.site === 'frost',
     dry = g.campus.site === 'mesa';
@@ -537,7 +557,8 @@ function scenery() {
   plate(0, 0, -0.01, W, H, '#475f77');
   for (let i = 0; i < W; i++) {
     for (let j = 0; j < H; j++) {
-      const k = i + ',' + j,
+      const [gx,gy] = groundPoint(i+.5,j+.5);
+      const k = Math.floor(gx) + ',' + Math.floor(gy),
         tone = g.floorTone[k] || 'neutral';
       if (g.floor[k]) {
         const col =
@@ -565,8 +586,10 @@ function scenery() {
       }
     }
   }
+  localArt = false;
   for (const k of Object.keys(g.pWire)) wire(...k.split(',').map(Number), 'pwire');
   for (const k of Object.keys(g.cWire)) wire(...k.split(',').map(Number), 'cwire');
+  localArt = true;
   for (let i = 0; i < 2; i++) {
     const n = i ? H : W;
     for (let j = 0; j < n; j++) {
@@ -601,22 +624,27 @@ function wallTile(x, y) {
 }
 function artLayer() {
   scenery();
+  localArt = false;
   const order = [];
   for (const b of g.buildings) {
     const { w, h } = B[b.type],
       x = b.x,
       y = b.y;
-    order.push({ b, depth: x + y + (w + h) / 2 });
+    order.push({ b, depth: vy(x+w/2,y+h/2) });
     plate(x + 0.09, y + 0.04, 0.04, w + 0.24, h + 0.22, '#1b385343');
     plate(x + 0.09, y + 0.05, 0.04, w + 0.06, h + 0.07, '#0b214d55');
   }
   for (const k of Object.keys(g.bWall)) {
     const [x, y] = k.split(',').map(Number);
-    order.push({ x, y, depth: x + y + 1 });
+    order.push({ x, y, depth: vy(x+.5,y+.5) });
   }
   order.sort((a, b) => a.depth - b.depth);
   for (const o of order)
-    if (o.b) machine(o.b);
+    if (o.b) {
+      if (scene.xray) pen.globalAlpha = .12;
+      machine(o.b);
+      pen.globalAlpha = 1;
+    }
     else wallTile(o.x, o.y);
   scene.ordered = order.filter((o) => o.b).map((o) => o.b);
 }

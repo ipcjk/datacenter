@@ -16851,8 +16851,20 @@ function learn(i) {
 // Immediate-mode isometric drawing. Unit dimensions are tiles in all three axes.
 // A static landscape and machine layer is cached separately from live indicators.
 let pen;
-const vx = (x, y) => (x - y) * 32,
-  vy = (x, y, z = 0) => (x + y) * 16 - z * 32;
+let angle = 0, localArt = false;
+const viewW = () => angle % 2 ? g.unlockedH : g.unlockedW;
+const viewH = () => angle % 2 ? g.unlockedW : g.unlockedH;
+function cameraPoint(x,y) {
+  if (!angle || localArt) return [x,y];
+  const w = g.unlockedW, h = g.unlockedH;
+  return angle === 1 ? [h-y,x] : angle === 2 ? [w-x,h-y] : [y,w-x];
+}
+function groundPoint(u,v) {
+  return angle === 1 ? [v,g.unlockedH-u] : angle === 2 ? [g.unlockedW-u,g.unlockedH-v] :
+    angle === 3 ? [g.unlockedW-v,u] : [u,v];
+}
+const vx = (x,y) => { const [u,v]=cameraPoint(x,y); return (u-v)*32; },
+  vy = (x,y,z=0) => { const [u,v]=cameraPoint(x,y); return (u+v)*16-z*32; };
 const at = (x, y, z = 0) => [vx(x, y), vy(x, y, z)];
 function polygon(points, color, line, width = 1) {
   pen.beginPath();
@@ -16878,8 +16890,9 @@ function face(x, y, z, w, h, c, side = false) {
   polygon([at(x, y, z), at(x + u, y + v, z), at(x + u, y + v, z + h), at(x, y, z + h)], c);
 }
 function box(x, y, z, w, h, d, top, left, right, stroke) {
-  face(x, y + h, z, w, d, left);
-  face(x + w, y, z, h, d, right, true);
+  const turn = localArt ? 0 : angle;
+  face(x, y + (turn===1 || turn===2 ? 0 : h), z, w, d, turn%2 ? right : left);
+  face(x + (turn>=2 ? 0 : w), y, z, h, d, turn%2 ? left : right, true);
   plate(x, y, z + d, w, h, top, stroke, 0.85);
 }
 function cable(points, c, line = 2) {
@@ -16980,7 +16993,10 @@ function badge(x, y, z, s, col, side = false, size = 10) {
 }
 function server(x, y, z, live, color, scale = 1) {
   pen.save();
-  pen.translate(...at(x, y, z));
+  const [a,b]=at(x+scale/2,y+scale/2,z);
+  pen.translate(a,b-16*scale);
+  const priorLocal = localArt;
+  localArt = true;
   pen.scale(scale, scale);
   box(0.04, 0.04, 0, 0.92, 0.92, 0.13, '#32445b', '#192c40', '#152238');
   box(0.055, 0.055, 0.13, 0.89, 0.89, 1.52, '#425873', '#263e55', '#192d47', '#879cb7');
@@ -16999,6 +17015,7 @@ function server(x, y, z, live, color, scale = 1) {
   plate(0.17, 0.18, 1.656, 0.64, 0.64, '#263b53', '#587189', 0.8);
   for (let i = 0; i < 5; i++) plate(0.24 + i * 0.1, 0.26, 1.662, 0.046, 0.48, '#101e31');
   if (live) glow(-12, -19, 20, color === '#bd93ff' ? '149,100,255' : '24,202,255', 0.24);
+  localArt = priorLocal;
   pen.restore();
 }
 function coolingUnit(x, y, w, h, high) {
@@ -17170,7 +17187,7 @@ function machine(b, thumb = false) {
       box(x + 0.02, y + 0.02, 0, 5.96, 3.96, 0.12, '#7794ac', '#506886', '#2a4159');
       for (let j = 0; j < 2; j++)
         for (let i = 0; i < 6; i++)
-          server(x + 0.23 + i * 0.91, y + 0.38 + j * 1.72, 0.13, !!b.contractId, '#70d6ff', 0.86);
+          server(x + 0.23 + (angle>=2 && !thumb ? 5-i : i) * 0.91, y + 0.38 + ((angle===1||angle===2) && !thumb ? 1-j : j) * 1.72, 0.13, !!b.contractId, '#70d6ff', 0.86);
       face(x, y + 4, 0, 6, 1.36, '#3994da44');
       face(x + 6, y, 0, 4, 1.36, '#1a4c7f55', true);
       for (let i = 0; i <= 6; i++) box(x + i, y + 3.94, 0, 0.05, 0.06, 1.36, '#cbe4f3', '#496283', '#283d54');
@@ -17198,6 +17215,7 @@ function miniature(el, type) {
   if (el.dataset.done === type) return;
   el.dataset.done = type;
   const prior = pen;
+  localArt = true;
   pen = el.getContext('2d');
   const d = B[type] || { w: 1, h: 1 };
   const scale = 92 / Math.max(76, (d.w + d.h) * 32 + 6);
@@ -17232,6 +17250,7 @@ function miniature(el, type) {
     }
   }
   pen = prior;
+  localArt = false;
 }
 
 // The landscape uses its own seeded noise so decoration never affects game odds.
@@ -17329,8 +17348,9 @@ function van(x, y, paint) {
   glow(...at(x + 2.7, y + 0.45, -0.5), 39, '255,226,167', 0.21, 0.5);
 }
 function scenery() {
-  const W = g.unlockedW,
-    H = g.unlockedH,
+  localArt = true;
+  const W = viewW(),
+    H = viewH(),
     rand = seeded(709 + W);
   const snow = g.campus.site === 'frost',
     dry = g.campus.site === 'mesa';
@@ -17386,7 +17406,8 @@ function scenery() {
   plate(0, 0, -0.01, W, H, '#475f77');
   for (let i = 0; i < W; i++) {
     for (let j = 0; j < H; j++) {
-      const k = i + ',' + j,
+      const [gx,gy] = groundPoint(i+.5,j+.5);
+      const k = Math.floor(gx) + ',' + Math.floor(gy),
         tone = g.floorTone[k] || 'neutral';
       if (g.floor[k]) {
         const col =
@@ -17414,8 +17435,10 @@ function scenery() {
       }
     }
   }
+  localArt = false;
   for (const k of Object.keys(g.pWire)) wire(...k.split(',').map(Number), 'pwire');
   for (const k of Object.keys(g.cWire)) wire(...k.split(',').map(Number), 'cwire');
+  localArt = true;
   for (let i = 0; i < 2; i++) {
     const n = i ? H : W;
     for (let j = 0; j < n; j++) {
@@ -17450,22 +17473,27 @@ function wallTile(x, y) {
 }
 function artLayer() {
   scenery();
+  localArt = false;
   const order = [];
   for (const b of g.buildings) {
     const { w, h } = B[b.type],
       x = b.x,
       y = b.y;
-    order.push({ b, depth: x + y + (w + h) / 2 });
+    order.push({ b, depth: vy(x+w/2,y+h/2) });
     plate(x + 0.09, y + 0.04, 0.04, w + 0.24, h + 0.22, '#1b385343');
     plate(x + 0.09, y + 0.05, 0.04, w + 0.06, h + 0.07, '#0b214d55');
   }
   for (const k of Object.keys(g.bWall)) {
     const [x, y] = k.split(',').map(Number);
-    order.push({ x, y, depth: x + y + 1 });
+    order.push({ x, y, depth: vy(x+.5,y+.5) });
   }
   order.sort((a, b) => a.depth - b.depth);
   for (const o of order)
-    if (o.b) machine(o.b);
+    if (o.b) {
+      if (scene.xray) pen.globalAlpha = .12;
+      machine(o.b);
+      pen.globalAlpha = 1;
+    }
     else wallTile(o.x, o.y);
   scene.ordered = order.filter((o) => o.b).map((o) => o.b);
 }
@@ -17516,6 +17544,22 @@ function centerIso(x, y) {
   scene.tx = scene.w / 2 - (scene.w >= 1020 ? 18 : 0) - vx(x, y) * scene.zoom;
   scene.ty = scene.h / 2 - 9 - vy(x, y) * scene.zoom;
 }
+function rotateCamera(step) {
+  if (!studio.iso || studio.menuFrozen) return;
+  const a = (scene.w/2 - (scene.w>=1020 ? 18 : 0) - scene.tx)/scene.zoom;
+  const b = (scene.h/2 - 9 - scene.ty)/scene.zoom;
+  const center = groundPoint(b/32+a/64,b/32-a/64);
+  resetGesture();
+  angle = (angle+step+4)%4;
+  centerIso(...center);
+  scene.dirty = true;
+  studio.redraw = true;
+}
+function setXray(on) {
+  if (!!scene.xray === on) return;
+  scene.xray = on;
+  scene.dirty = true;
+}
 function resetView() {
   measure();
   scene.zoom = scene.fit;
@@ -17540,8 +17584,8 @@ function moveCamera(dx, dy) {
   const z = scene.zoom;
   scene.tx = clamp(
     scene.tx + dx,
-    scene.w * 0.36 - g.unlockedW * 32 * z,
-    scene.w * 0.64 + g.unlockedH * 32 * z,
+    scene.w * 0.36 - viewW() * 32 * z,
+    scene.w * 0.64 + viewH() * 32 * z,
   );
   scene.ty = clamp(scene.ty + dy, scene.h * 0.32 - (g.unlockedW + g.unlockedH) * 16 * z, scene.h * 0.68);
 }
@@ -17566,12 +17610,15 @@ function getWorldTile(e, hit = false) {
       const m = scene.ordered[i],
         d = B[m.type];
       const top = m.type === 'sprinkler' ? 0.85 : m.type === 'rack' ? 1.65 : d.cat === 'cooling' ? 1.08 : 1.4;
-      const lo = Math.max(0, m.x - u, m.y - v),
-        hi = Math.min(top, m.x + d.w - u, m.y + d.h - v);
+      const [cx,cy] = cameraPoint(m.x+d.w/2,m.y+d.h/2);
+      const halfW = (angle%2 ? d.h : d.w)/2, halfH = (angle%2 ? d.w : d.h)/2;
+      const lo = Math.max(0, cx-halfW-u, cy-halfH-v),
+        hi = Math.min(top, cx+halfW-u, cy+halfH-v);
       if (lo <= hi) return { tx: m.x, ty: m.y };
     }
   }
-  return { tx: Math.floor(u), ty: Math.floor(v) };
+  const [x,y] = groundPoint(u,v);
+  return { tx: Math.floor(x), ty: Math.floor(y) };
 }
 function identifyScene() {
   if (!scene.check) return;
@@ -17614,7 +17661,7 @@ function rebuildScene() {
     4608 / width,
     Math.sqrt(10500000 / (width * height)),
   ));
-  scene.l = g.unlockedH * 32 + 930;
+  scene.l = viewH() * 32 + 930;
   scene.top = 600;
   bc.width = (width * ratio) | 0;
   bc.height = (height * ratio) | 0;
@@ -17628,11 +17675,20 @@ function drawCrew(t, fire = false) {
     y = (t._ry ?? t.y) + 0.5;
   if (!Number.isFinite(x + y)) return;
   const [a, b] = at(x, y);
-  if (g.bCell[(x | 0) + ',' + (y | 0)] && t.state !== 'repair' && !fire) return;
   const step = t.state === 'walk' || fire ? Math.sin(scene.t * 0.015) * 2 : 0;
   const cap = fire ? '#f75c37' : t.type === 'admin' ? '#eef9ff' : '#ffb432';
   pen.save();
   pen.translate(a, b);
+  const size = Math.max(1.15,.62/scene.zoom);
+  pen.scale(size,size);
+  pen.strokeStyle = '#f4ffff';
+  pen.lineWidth = 2;
+  pen.strokeRect(-6,-19,12,11);
+  ellipse(0,-24,8.5,7,'#f4ffff');
+  if (t.state === 'repair' || t.state === 'work') {
+    ellipse(10,-30,8,8,'#13253c','#fff');
+    cableTool();
+  }
   ellipse(1, 0, 9, 4, '#10274870');
   pen.fillStyle = '#192e43';
   pen.fillRect(-5, -10 + step, 4, 10);
@@ -17665,6 +17721,16 @@ function drawCrew(t, fire = false) {
     textAt(t.state, a, b - 35, 11, '#172234');
   }
 }
+function cableTool() {
+  pen.strokeStyle='#ffcf70';
+  pen.beginPath();
+  pen.moveTo(6,-26);
+  pen.lineTo(12,-32);
+  pen.stroke();
+  pen.beginPath();
+  pen.arc(12,-32,2.5,0,Math.PI*1.5);
+  pen.stroke();
+}
 function drawActors(t) {
   const raided = new Set(g.cyberRaids.map((r) => r.mmrId));
   for (const b of scene.ordered) {
@@ -17679,7 +17745,7 @@ function drawActors(t) {
       k * scene.zoom + scene.ty > scene.h + 120
     )
       continue;
-    if (b.type === 'rack' && healthy(b) && scene.zoom > 0.4) {
+    if (!angle && b.type === 'rack' && healthy(b) && scene.zoom > 0.4) {
       const on = (t / 160 + b.id * 4.77) | 0;
       for (let j = 0; j < 3; j++) {
         const i = (on * (b.id + 5) + j * 5) % 9;
@@ -17723,8 +17789,6 @@ function drawActors(t) {
     if (b.contractId && g.focusContractId === b.contractId && performance.now() < g.focusContractUntil)
       plate(b.x, b.y, 1.69, d.w, d.h, '#4ef3d377', '#63ffe1', 3);
   }
-  for (const tc of g.tech) drawCrew(tc);
-  for (const u of g.fireCrew) drawCrew(u, true);
   if (g.campus.site === 'frost' && !prefs.reduced) {
     pen.save();
     pen.globalAlpha = 0.6;
@@ -17946,10 +18010,58 @@ function drawIso(dt) {
       if (g.cWire[Math.floor(x) + ',' + y]) ellipse(...at(x, y + 0.61, 0.05), 1.9, 1.3, '#c1ffff');
     }
   }
-  drawActors(scene.t);
+  if (!scene.xray) drawActors(scene.t);
   mapOverlays();
   drawRoutes(scene.t);
+  if (!scene.xray && !g.tool && !g.overlay) drawCustomers();
+  for (const tc of g.tech) drawCrew(tc);
+  for (const u of g.fireCrew) drawCrew(u, true);
   sparks(dt);
+}
+function drawCustomers() {
+  const focus = performance.now()<g.focusContractUntil ? g.focusContractId : null;
+  const names = new Map(), boxes = [];
+  if (focus) {
+    pen.fillStyle='#06152577';
+    pen.fillRect(-scene.tx/scene.zoom,-scene.ty/scene.zoom,scene.w/scene.zoom,scene.h/scene.zoom);
+  }
+  for (const b of scene.ordered) {
+    const id=b.contractId;
+    if (!id || (focus && id!==focus) || !healthy(b)) continue;
+    const {w,h}=B[b.type], suite=b.type==='cage';
+    const [x,y]=at(b.x+w/2,b.y+h/2,1.67);
+    if (x*scene.zoom+scene.tx<0 || x*scene.zoom+scene.tx>scene.w ||
+        y*scene.zoom+scene.ty<0 || y*scene.zoom+scene.ty>scene.h) continue;
+    const color='hsl('+Math.round(id*137.508%360)+' 85% 68%)';
+    if (scene.customers || focus) plate(b.x,b.y,1.67,w,h,color.replace(')', ' / 55%)'),color,2);
+    else plate(b.x+.12,b.y+.12,1.67,w-.24,.16,color);
+    if (!(scene.customers || focus || (suite && scene.zoom>.65))) continue;
+    if (!names.has(id)) names.set(id,[]);
+    names.get(id).push({x,y,color});
+  }
+  pen.save();
+  pen.scale(1/scene.zoom,1/scene.zoom);
+  pen.font='bold 11px Manrope, sans-serif';
+  pen.textAlign='center';
+  pen.textBaseline='middle';
+  for (const [id,points] of names) {
+    const name=contractById(id)?.name;
+    if (!name) continue;
+    const half=Math.min(88,pen.measureText(name).width/2+8);
+    for (const p of points) {
+      const x=p.x*scene.zoom,y=p.y*scene.zoom-13;
+      if (boxes.some(r=>Math.abs(r.x-x)<r.half+half+4 && Math.abs(r.y-y)<22)) continue;
+      boxes.push({x,y,half});
+      pen.fillStyle='#0a192eee';
+      pen.fillRect(x-half,y-9,half*2,18);
+      pen.fillStyle=p.color;
+      pen.fillRect(x-half,y+8,half*2,2);
+      pen.fillStyle='#fff';
+      pen.fillText(name,x,y,half*2-10);
+      break;
+    }
+  }
+  pen.restore();
 }
 function drawPlan(dt) {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -18137,6 +18249,8 @@ document.addEventListener('keydown', unlockAudio, { capture: true });
 ;
 'use strict';
 const paths = {
+  turnLeft: 'M3 11a9 9 0 1 1 3 8M3 4v7h7',
+  turnRight: 'M21 11a9 9 0 1 0-3 8M21 4v7h-7',
   cash: 'M20 6H5a2 2 0 0 1 0-4h13v4M3 4v15q0 2 2 2h15V6M21 11h-6v5h6z',
   bolt: 'M14 2 4 14h7l-1 8 10-13h-7z',
   power: 'M14 2 4 14h7l-1 8 10-13h-7z',
@@ -18287,6 +18401,9 @@ function buildUI() {
       .join('')}</div>`;
   for (const [k, [i, n, c]] of Object.entries(layers)) $('layer-' + k).style.setProperty('--tone', c);
   $('zoom').innerHTML =
+    ib('brief', 'Kunden anzeigen', "scene.customers=!scene.customers;this.classList.toggle('on',scene.customers)", 'iso-customers') +
+    ib('turnLeft', 'Links drehen · Q', 'rotateCamera(-1)') +
+    ib('turnRight', 'Rechts drehen · E', 'rotateCamera(1)') +
     ib('minus', 'Verkleinern', 'magnify(.82)') +
     `<button id="zoom-pct" title="Kamera zurücksetzen" onclick="resetView()"></button>` +
     ib('plus', 'Vergrößern', 'magnify(1/.82)') +
@@ -18951,7 +19068,7 @@ function hover(e) {
     const c = b.contractId ? contractById(b.contractId) : null;
     str =
       `${label(b.type)} · ${tx}/${ty}` +
-      (c ? '\n' + c.name : reserved(b) ? '\nLastpfad' : B[b.type].cat === 'it' ? '\nFrei' : '');
+      (c ? '\n' + c.name + '\nVertrag: ' + c.remaining + ' Mo · ' + fm(c.perMonth) + '/Mo' : reserved(b) ? '\nLastpfad' : B[b.type].cat === 'it' ? '\nFrei' : '');
     if (!healthy(b)) str += '\nStörung';
     if (B[b.type].cat === 'it')
       str +=
@@ -19108,6 +19225,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (form) return;
+  if (studio.iso && k==='alt' && !e.ctrlKey) setXray(true);
   if (e.ctrlKey || e.metaKey) {
     if (k === 's') {
       e.preventDefault();
@@ -19129,6 +19247,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.repeat) return;
+  if (studio.iso && (k==='q'||k==='e')) return rotateCamera(k==='q'?-1:1);
   if (k === 'escape') {
     resetGesture();
     g.overlay = null;
@@ -19156,7 +19275,8 @@ document.addEventListener('keydown', (e) => {
   } else for (const i in layers) if (layers[i][3].toLowerCase() === k) toggleOverlay(i);
 });
 document.addEventListener('keyup', (e) => setPanKeyState(e.key, false));
-window.addEventListener('blur', resetGesture);
+window.addEventListener('keyup', e=>{ if(e.key==='Alt') setXray(false); });
+window.addEventListener('blur', ()=>{ setXray(false); resetGesture(); });
 window.addEventListener('resize', () => {
   if (studio.ready) resetView();
 });
